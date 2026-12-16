@@ -1,0 +1,60 @@
+// চালানোর নিয়ম: ADMIN_PASSWORD=... node server.js (এক টার্মিনালে), তারপর অন্য টার্মিনালে: BASE=http://localhost:3000 ADMIN_PASSWORD=... node test/smoke.js
+const BASE = process.env.BASE || 'http://localhost:3000', AP = process.env.ADMIN_PASSWORD;
+const jar = {};
+const call = async (who, m, u, b, raw) => {
+  const h = {}; if (b !== undefined && !raw) h['Content-Type'] = 'application/json'; if (raw) h['Content-Type'] = raw;
+  if (jar[who]) h.Cookie = jar[who];
+  const r = await fetch(BASE + u, { method: m, headers: h, body: raw ? b : b !== undefined ? JSON.stringify(b) : undefined });
+  const sc = r.headers.getSetCookie(); if (sc.length) jar[who] = sc.map(c => c.split(';')[0]).join('; ');
+  let j = null; try { j = await r.json(); } catch (e) {}
+  return { s: r.status, j };
+};
+let fail = 0; const ok = (c, m) => { console.log((c ? '✓ ' : '✗ ') + m); if (!c) fail++; };
+(async () => {
+  const phone = '017' + String(Date.now()).slice(-8);
+  let r = await call('c', 'POST', '/api/register', { n: 'টেস্ট ক্রেতা', p: phone, w: 'secret1', d: 'ঢাকা', j: 'ঢাকা', t: 'ধানমন্ডি', h: 'বাড়ি ১', k: 'বাসা' });
+  ok(r.s === 200 && r.j.u.p === phone, 'রেজিস্ট্রেশন');
+  r = await call('c', 'POST', '/api/register', { n: 'x', p: phone, w: 'secret1', d: 'ঢাকা', j: 'ঢাকা', t: 'ধানমন্ডি', h: 'h' });
+  ok(r.s === 409, 'একই নম্বরে দ্বিতীয় অ্যাকাউন্ট আটকানো');
+  r = await call('c', 'GET', '/api/me'); ok(r.j.u && r.j.u.p === phone, 'সেশন চলছে');
+  r = await call('c', 'PUT', '/api/me', { h: 'নতুন ঠিকানা ২', a: 'এলাকা' }); ok(r.j.u.h === 'নতুন ঠিকানা ২', 'ঠিকানা পরিবর্তন');
+  const shop = await (await fetch(BASE + '/')).text();
+  const cfg = JSON.parse(shop.match(/id="cfg">(.*?)<\/script>/s)[1].replace(/\\u003c/g, '<'));
+  ok(cfg.p.length >= 1 && cfg.p[0].id, 'কাস্টমার পেজে পণ্য ও কনফিগ আছে');
+  const items = cfg.p.slice(0, 3).map(p => ({ id: p.id, q: 1 }));
+  r = await call('c', 'POST', '/api/orders', { items, nm: 'রহিম', ph: phone, ad: 'ঢাকা' });
+  ok(r.s === 200 && r.j.o[0].dl === 0 && r.j.o[0].it.length === 3, 'অর্ডার (৩টি পণ্য → ডেলিভারি ফ্রি)');
+  const oid = r.j.o[0].id;
+  r = await call('c', 'POST', '/api/orders', { items: [{ id: cfg.p[0].id, q: 1 }], nm: 'রহিম', ph: phone, ad: 'ঢাকা' });
+  ok(r.j.o[0].dl === cfg.dl.a, 'ঢাকায় ডেলিভারি চার্জ সার্ভার থেকে হিসাব');
+  r = await call('c', 'POST', '/api/orders', { items: [{ id: 99999, q: 1 }], nm: 'a', ph: 'b', ad: 'c' }); ok(r.s === 400, 'ভুয়া পণ্য আটকানো');
+  r = await call('c', 'GET', '/api/admin/all'); ok(r.s === 401, 'কাস্টমার অ্যাডমিন API পায় না');
+  r = await call('a', 'POST', '/api/admin/login', { w: 'ভুল' }); ok(r.s === 401, 'ভুল অ্যাডমিন পাসওয়ার্ড');
+  r = await call('a', 'POST', '/api/admin/login', { w: AP }); ok(r.s === 200, 'অ্যাডমিন লগইন');
+  r = await call('a', 'GET', '/api/admin/all'); ok(r.j.orders.some(o => o.id === oid), 'অ্যাডমিন সব অর্ডার দেখে');
+  for (const st of [1, 2, 3]) { r = await call('a', 'PUT', '/api/admin/orders/' + oid, { st }); ok(r.s === 200, 'স্ট্যাটাস → ' + st); }
+  r = await call('c', 'GET', '/api/me'); ok(r.j.o.find(o => o.id === oid).st === 3, 'ক্রেতা নতুন স্ট্যাটাস দেখে');
+  r = await call('a', 'GET', '/api/admin/all'); ok(r.j.products.find(p => p.id === items[0].id).sd >= 1, 'ডেলিভারির পর "বিক্রি" সংখ্যা বাড়ে');
+  r = await call('c', 'POST', `/api/orders/${oid}/review`, { n: 4 }); ok(r.s === 200 && r.j.o.find(o => o.id === oid).rv === 4, 'রিভিউ');
+  r = await call('c', 'POST', `/api/orders/${oid}/review`, { n: 5 }); ok(r.s === 400, 'দ্বিতীয়বার রিভিউ আটকানো');
+  r = await call('c', 'POST', '/api/chat', { t: 'আমার অর্ডার কোথায়?' }); ok(r.s === 200, 'ক্রেতার মেসেজ');
+  r = await call('a', 'GET', '/api/admin/chats'); const th = r.j.find(x => x.phone === phone); ok(th && th.unread, 'অ্যাডমিনের ইনবক্সে মেসেজ');
+  r = await call('a', 'POST', '/api/admin/chats/' + th.uid, { t: 'আজই পাঠানো হবে' }); ok(r.s === 200, 'অ্যাডমিনের উত্তর');
+  r = await call('c', 'GET', '/api/chat'); ok(r.j.c.some(m => m.r === 'b' && m.t.includes('পাঠানো')), 'ক্রেতা উত্তর দেখে');
+  r = await call('a', 'POST', '/api/admin/products', { n: 'টেস্ট পণ্য', b: 'X', c: 'টেস্ট', p: 500, o: 700, r: 4, rc: 3, sd: 2, e: '🎧' }); ok(r.s === 200, 'নতুন পণ্য যোগ');
+  const pid = r.j.id;
+  r = await call('a', 'PUT', '/api/admin/products/' + pid, { n: 'টেস্ট পণ্য ২', b: 'X', c: 'টেস্ট', p: 600, o: 700, r: 4, rc: 3, sd: 2, e: '🎧' }); ok(r.s === 200, 'পণ্য এডিট');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  r = await call('a', 'POST', '/api/admin/upload', png, 'image/png'); ok(r.s === 200 && /^\/media\//.test(r.j.url), 'ছবি আপলোড');
+  const img = await fetch(BASE + r.j.url); ok(img.status === 200 && img.headers.get('content-type') === 'image/png', 'ছবি সার্ভ হচ্ছে');
+  r = await call('a', 'POST', '/api/admin/upload', Buffer.from('<svg onload=alert(1)>'), 'image/png'); ok(r.s === 400, 'ভুয়া ছবি (SVG/স্ক্রিপ্ট) আটকানো');
+  r = await call('a', 'PUT', '/api/admin/products/' + pid, { n: 'টেস্ট পণ্য ২', p: 600, img: r.j && r.j.url }); 
+  r = await call('a', 'DELETE', '/api/admin/products/' + pid); ok(r.s === 200, 'পণ্য মোছা');
+  r = await call('a', 'GET', '/api/admin/all'); const c2 = r.j.cfg; c2.dl.a = 77;
+  r = await call('a', 'PUT', '/api/admin/config', c2); ok(r.s === 200, 'ডেলিভারি চার্জ সেটিংস সেভ');
+  const shop2 = await (await fetch(BASE + '/')).text(); ok(shop2.includes('"a":77'), 'কাস্টমার সাইটে নতুন সেটিংস দেখা যায়');
+  await call('a', 'PUT', '/api/admin/config', { ...c2, dl: { ...c2.dl, a: cfg.dl.a } });
+  r = await call('c', 'POST', '/api/logout', {}); r = await call('c', 'GET', '/api/me'); ok(r.j.u === null, 'লগআউট');
+  r = await call('c', 'POST', '/api/login', { id: phone, w: 'secret1' }); ok(r.s === 200, 'আবার লগইন');
+  console.log(fail ? `\n${fail}টি টেস্ট ব্যর্থ` : '\nসব টেস্ট পাস ✓'); process.exit(fail ? 1 : 0);
+})();

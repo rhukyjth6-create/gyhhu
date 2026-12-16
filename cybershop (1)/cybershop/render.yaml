@@ -1,0 +1,31 @@
+# Render.com-এর জন্য (স্থায়ী ডিস্কসহ; ডিস্কের জন্য পেইড প্ল্যান লাগে)
+services:
+  - type: web
+    name: cybershop
+    runtime: node
+    buildCommand: npm install
+    startCommand: npm start
+    plan: starter
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: DB_PATH
+        value: /var/data/shop.db
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: SMS_PROVIDER
+        sync: false
+      - key: SMS_URL
+        sync: false

@@ -1,0 +1,20 @@
+{
+  "name": "cybershop",
+  "version": "1.0.0",
+  "description": "CyberShop: কাস্টমার সাইট + অ্যাডমিন সাইট + সার্ভার ও ডেটাবেস",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "express": "^5.3.0",
+    "nodemailer": "^10.6.6"
+  }
+}

@@ -1,0 +1,32 @@
+// অ্যাডমিন থেকে ইমেইল/SMS নম্বর বদলে নতুন অর্ডারের নোটিফিকেশন ঠিক জায়গায় যায় কিনা। চালান: node test/owner-notify.js
+const { spawn } = require('child_process'), path = require('path'), os = require('os');
+const PORT = 3995, BASE = `http://localhost:${PORT}`;
+let log = '';
+const srv = spawn('node', ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT, DB_PATH: path.join(os.tmpdir(), 'cs-on-' + Date.now() + '.db'), ADMIN_PASSWORD: 'testpass123', MAIL_TRANSPORT: 'json', SMS_PROVIDER: 'console' } });
+srv.stdout.on('data', d => log += d); srv.stderr.on('data', d => log += d);
+const jar = {};
+const call = async (who, m, u, b) => { const r = await fetch(BASE + u, { method: m, headers: { ...(b ? { 'Content-Type': 'application/json' } : {}), ...(jar[who] ? { Cookie: jar[who] } : {}) }, body: b ? JSON.stringify(b) : undefined });
+  const sc = r.headers.getSetCookie(); if (sc.length) jar[who] = sc.map(c => c.split(';')[0]).join('; '); let j = null; try { j = await r.json(); } catch (e) {} return { s: r.status, j }; };
+let fail = 0; const ok = (c, m) => { console.log((c ? '✓ ' : '✗ ') + m); if (!c) fail++; };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  await wait(1500);
+  let r = await call('a', 'POST', '/api/admin/login', { w: 'testpass123' }); ok(r.s === 200, 'অ্যাডমিন লগইন');
+  r = await call('a', 'GET', '/api/admin/all'); ok(r.j.notify.s === '01973338207' && r.j.channels.sms && r.j.channels.mail, 'ডিফল্ট SMS নম্বর 01973338207, চ্যানেল চালু');
+  r = await call('a', 'PUT', '/api/admin/notify', { m: 'ভুল', s: '01973338207' }); ok(r.s === 400, 'ভুল ইমেইল আটকানো');
+  r = await call('a', 'PUT', '/api/admin/notify', { m: 'owner2@example.com', s: '123' }); ok(r.s === 400, 'ভুল মোবাইল নম্বর আটকানো');
+  r = await call('a', 'PUT', '/api/admin/notify', { m: 'Owner2@Example.com', s: '01655500011' }); ok(r.s === 200, 'নতুন ইমেইল ও SMS নম্বর সংরক্ষণ');
+  r = await call('a', 'POST', '/api/admin/notify/test', {}); ok(/✓/.test(r.j.mail) && /✓/.test(r.j.sms), 'টেস্ট বার্তা: ' + JSON.stringify(r.j));
+  const phone = '019' + String(Date.now()).slice(-8);
+  r = await call('c', 'POST', '/api/register', { n: 'ক্রেতা', p: phone, w: 'secret1', d: 'ঢাকা', j: 'ঢাকা', t: 'ধানমন্ডি', h: 'বাড়ি ১' });
+  const pid = (await (await fetch(BASE + '/')).text()).match(/"id":(\d+)/)[1];
+  log = '';
+  r = await call('c', 'POST', '/api/orders', { items: [{ id: +pid, q: 1 }], nm: 'ক্রেতা', ph: phone, ad: 'ঢাকা' }); ok(r.s === 200, 'ক্রেতার অর্ডার');
+  await wait(500);
+  ok(log.includes('[SMS → 01655500011]') && !log.includes('01973338207]'), 'SMS গেছে নতুন নম্বরে (পুরনোটায় নয়)');
+  ok(/owner2@example\.com/.test(log), 'ইমেইল গেছে নতুন ঠিকানায় (ছোট হাতের অক্ষরে)');
+  r = await call('c', 'GET', '/api/admin/all'); ok(r.s === 401, 'ক্রেতা নোটিফিকেশন সেটিংস দেখতে পারে না');
+  r = await call('c', 'PUT', '/api/admin/notify', { m: 'hack@x.com', s: '01711111111' }); ok(r.s === 401, 'ক্রেতা নোটিফিকেশন বদলাতে পারে না');
+  const home = await (await fetch(BASE + '/')).text(); ok(!home.includes('owner2@example.com') && !home.includes('01655500011'), 'পাবলিক পেজে মালিকের ইমেইল/SMS নম্বর নেই');
+  srv.kill(); console.log(fail ? `\n${fail}টি ব্যর্থ` : '\nসব টেস্ট পাস ✓'); process.exit(fail ? 1 : 0);
+})();
